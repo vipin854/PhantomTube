@@ -1,4 +1,10 @@
 package com.bipin.phantomtube
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 
 import android.app.Activity
 import android.content.Context
@@ -82,6 +88,24 @@ class MainActivity : Activity() {
     private lateinit var listScroll: ScrollView
     private lateinit var listBox: LinearLayout
     private lateinit var loadMoreBtn: TextView
+    @Volatile private var suggestSeq = 0
+    @Volatile private var suppressSuggestUntil = 0L
+    @Volatile private var isLoadingMore = false
+    private var isMiniMode = false
+    private var origUseController = true
+    private lateinit var rootRef: ViewGroup
+    private lateinit var miniPopup: LinearLayout
+    private lateinit var miniVideoSlot: FrameLayout
+    private lateinit var miniPlayBtn: TextView
+    private var savedPlayerLp: ViewGroup.LayoutParams? = null
+    private var pDownX = 0f
+    private var pDownY = 0f
+    private var pTracking = false
+    private var miniDragX = 0f
+    private var miniDragY = 0f
+    private var miniStartTx = 0f
+    private var miniStartTy = 0f
+    private var miniMoved = false
     private lateinit var devBadge: TextView
 
     private var preferHd = false
@@ -446,7 +470,7 @@ class MainActivity : Activity() {
         val innerWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         loadMoreBtn = TextView(this).apply {
-            text = "⬇ LOAD MORE VIDEOS"
+            text = ""; visibility = View.GONE
             setTextColor(Color.WHITE)
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
@@ -473,10 +497,203 @@ class MainActivity : Activity() {
         }
         root.addView(devBadge, LinearLayout.LayoutParams(-1, -2))
 
-        setContentView(root)
+        rootRef = root
+        root.isFocusable = true
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
+
+        loadMoreBtn.visibility = View.GONE
+        loadMoreBtn.text = ""
+        listScroll.viewTreeObserver.addOnScrollChangedListener {
+            if (!isLoadingMore && Page.isValid(nextPage) && listScroll.childCount > 0) {
+                val child = listScroll.getChildAt(0)
+                val diff = child.bottom - (listScroll.height + listScroll.scrollY)
+                if (diff <= dp(320)) loadNextPage()
+            }
+        }
+
+        miniVideoSlot = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        miniPlayBtn = TextView(this).apply {
+            text = "⏸"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener {
+                exoPlayer?.let { p ->
+                    if (p.isPlaying) { p.playWhenReady = false; text = "▶" }
+                    else { p.playWhenReady = true; text = "⏸" }
+                }
+            }
+        }
+        val miniExpandBtn = TextView(this).apply {
+            text = "⤢"
+            setTextColor(Color.parseColor("#00E5FF"))
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { setMiniMode(false) }
+        }
+        val miniCloseBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#FF5252"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { closeMiniPlayer() }
+        }
+        val miniBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#141820"))
+            addView(miniPlayBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(miniExpandBtn, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(miniCloseBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        miniPopup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            elevation = dp(12).toFloat()
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#141820"))
+                setStroke(dp(1), Color.parseColor("#4400E5FF"))
+                cornerRadius = dp(10).toFloat()
+            }
+            addView(miniVideoSlot, LinearLayout.LayoutParams(-1, dp(124)))
+            addView(miniBar, LinearLayout.LayoutParams(-1, -2))
+        }
+        val overlayRoot = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(root, FrameLayout.LayoutParams(-1, -1))
+            addView(miniPopup, FrameLayout.LayoutParams(dp(224), -2, Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(dp(12), dp(12), dp(12), dp(18))
+            })
+        }
+        setContentView(overlayRoot)
+        ui.post { currentFocus?.clearFocus(); rootRef.requestFocus() }
     }
 
-    private fun runSearchAndHideKb(query: String) {
+    
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (::playerCard.isInitialized && playerCard.visibility == View.VISIBLE && !isFullscreen && !isMiniMode) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    val r = Rect()
+                    playerCard.getGlobalVisibleRect(r)
+                    if (r.contains(ev.rawX.toInt(), ev.rawY.toInt())) {
+                        pDownX = ev.rawX
+                        pDownY = ev.rawY
+                        pTracking = true
+                    } else {
+                        pTracking = false
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pTracking) {
+                        val dy = ev.rawY - pDownY
+                        val dx = kotlin.math.abs(ev.rawX - pDownX)
+                        if (dy > dp(45) && dy > dx * 1.2f) {
+                            pTracking = false
+                            setMiniMode(true)
+                            return true
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pTracking = false
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun setMiniMode(enable: Boolean) {
+        if (enable) {
+            if (isMiniMode || isFullscreen || playerCard.visibility != View.VISIBLE) return
+            isMiniMode = true
+            savedPlayerLp = playerView.layoutParams
+            origUseController = playerView.useController
+            (playerView.parent as? ViewGroup)?.removeView(playerView)
+            playerCard.visibility = View.GONE
+            playerView.useController = false
+            playerView.hideController()
+            miniVideoSlot.removeAllViews()
+            miniVideoSlot.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+            val touchOverlay = View(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnTouchListener { _, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            miniDragX = e.rawX
+                            miniDragY = e.rawY
+                            miniStartTx = miniPopup.translationX
+                            miniStartTy = miniPopup.translationY
+                            miniMoved = false
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = e.rawX - miniDragX
+                            val dy = e.rawY - miniDragY
+                            if (kotlin.math.abs(dx) > dp(6) || kotlin.math.abs(dy) > dp(6)) miniMoved = true
+                            miniPopup.translationX = miniStartTx + dx
+                            miniPopup.translationY = miniStartTy + dy
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!miniMoved) setMiniMode(false)
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            miniVideoSlot.addView(touchOverlay, FrameLayout.LayoutParams(-1, -1))
+            miniPopup.translationX = 0f
+            miniPopup.translationY = 0f
+            miniPlayBtn.text = if (exoPlayer?.isPlaying == true) "⏸" else "▶"
+            miniPopup.visibility = View.VISIBLE
+            playerView.player = null
+            playerView.player = exoPlayer
+        } else {
+            if (!isMiniMode) return
+            isMiniMode = false
+            miniPopup.visibility = View.GONE
+            (playerView.parent as? ViewGroup)?.removeView(playerView)
+            miniVideoSlot.removeAllViews()
+            playerView.useController = origUseController
+            playerCard.addView(playerView, 0, savedPlayerLp ?: LinearLayout.LayoutParams(-1, dp(220)))
+            playerCard.visibility = View.VISIBLE
+            playerView.player = null
+            playerView.player = exoPlayer
+        }
+    }
+
+    private fun closeMiniPlayer() {
+        if (isMiniMode) {
+            isMiniMode = false
+            miniPopup.visibility = View.GONE
+            (playerView.parent as? ViewGroup)?.removeView(playerView)
+            miniVideoSlot.removeAllViews()
+            playerView.useController = origUseController
+            playerCard.addView(playerView, 0, savedPlayerLp ?: LinearLayout.LayoutParams(-1, dp(220)))
+        }
+        exoPlayer?.playWhenReady = false
+        exoPlayer?.stop()
+        playerCard.visibility = View.GONE
+    }
+
+private fun runSearchAndHideKb(query: String) {
+        suppressSuggestUntil = System.currentTimeMillis() + 900L
+        suggestSeq++
+        suggestRunnable?.let { ui.removeCallbacks(it) }
+        currentFocus?.clearFocus()
+        if (::rootRef.isInitialized) rootRef.requestFocus()
+        ui.post {
+            suggestSeq++
+            suggestRunnable?.let { ui.removeCallbacks(it) }
+            suggestBox.visibility = View.GONE
+            suggestBox.removeAllViews()
+        }
         suggestBox.visibility = View.GONE
         suggestBox.removeAllViews()
         try {
@@ -487,6 +704,8 @@ class MainActivity : Activity() {
     }
 
     private fun fetchSuggestions(query: String) {
+        if (System.currentTimeMillis() < suppressSuggestUntil) return
+        val mySeq = ++suggestSeq
         Thread {
             try {
                 val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${URLEncoder.encode(query, "UTF-8")}"
@@ -518,7 +737,7 @@ class MainActivity : Activity() {
                             }
                             suggestBox.addView(row)
                         }
-                        suggestBox.visibility = View.VISIBLE
+                        if (mySeq == suggestSeq && System.currentTimeMillis() >= suppressSuggestUntil) { suggestBox.visibility = View.VISIBLE } else { suggestBox.removeAllViews(); suggestBox.visibility = View.GONE }
                     }
                 }
             } catch (_: Throwable) {}
@@ -563,6 +782,12 @@ class MainActivity : Activity() {
     }
 
     private fun loadSearch(query: String) {
+        isLoadingMore = false
+        suppressSuggestUntil = System.currentTimeMillis() + 900L
+        suggestSeq++
+        suggestRunnable?.let { ui.removeCallbacks(it) }
+        suggestBox.visibility = View.GONE
+        suggestBox.removeAllViews()
         statusTxt.text = "● Searching: $query..."
         loadMoreBtn.visibility = View.GONE
         listBox.removeAllViews()
@@ -580,7 +805,7 @@ class MainActivity : Activity() {
                     } else {
                         for (v in items) addVideoCard(v)
                         statusTxt.text = "● ${listBox.childCount} videos ready"
-                        loadMoreBtn.visibility = if (Page.isValid(nextPage)) View.VISIBLE else View.GONE
+                        loadMoreBtn.visibility = if (Page.isValid(nextPage)) View.GONE else View.GONE
                         listScroll.scrollTo(0, 0)
                     }
                 }
@@ -593,7 +818,9 @@ class MainActivity : Activity() {
     private fun loadNextPage() {
         val ext = activeExtractor ?: return
         val np = nextPage ?: return
-        loadMoreBtn.text = "LOADING MORE..."
+        if (isLoadingMore) return
+        isLoadingMore = true
+        loadMoreBtn.visibility = View.GONE
         Thread {
             try {
                 val page = ext.getPage(np)
@@ -602,11 +829,11 @@ class MainActivity : Activity() {
                 ui.post {
                     for (v in items) addVideoCard(v)
                     statusTxt.text = "● ${listBox.childCount} videos loaded"
-                    loadMoreBtn.text = "⬇ LOAD MORE VIDEOS"
-                    loadMoreBtn.visibility = if (Page.isValid(nextPage)) View.VISIBLE else View.GONE
+                    isLoadingMore = false; loadMoreBtn.visibility = View.GONE
+                    loadMoreBtn.visibility = if (Page.isValid(nextPage)) View.GONE else View.GONE
                 }
             } catch (_: Throwable) {
-                ui.post { loadMoreBtn.text = "⬇ LOAD MORE VIDEOS" }
+                isLoadingMore = false; ui.post { loadMoreBtn.visibility = View.GONE }
             }
         }.start()
     }
@@ -621,7 +848,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             setPadding(0, 0, 0, dp(16))
-            setOnClickListener { playVideo(v.url, v.title) }
+            setOnClickListener { if (isMiniMode) setMiniMode(false); playVideo(v.url, v.title) }
         }
         val screenW = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
         val thumbH = (screenW * 9) / 16
