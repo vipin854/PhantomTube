@@ -1,4 +1,10 @@
 package com.bipin.phantomtube
+import android.app.AlertDialog
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.ScrollView
+import android.widget.Toast
+import org.json.JSONObject
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -88,6 +94,21 @@ class MainActivity : Activity() {
     private lateinit var listScroll: ScrollView
     private lateinit var listBox: LinearLayout
     private lateinit var loadMoreBtn: TextView
+    private var curVidUrl: String = ""
+    private var curVidTitle: String = ""
+    private var pendingResumeMs: Long = 0L
+    private val histTicker = object : Runnable {
+        override fun run() {
+            try {
+                val p = exoPlayer
+                if (p != null && p.isPlaying && curVidUrl.isNotEmpty()) {
+                    val pos = p.currentPosition
+                    if (pos > 2000L) saveHistoryItem(curVidUrl, curVidTitle, pos)
+                }
+            } catch (_: Exception) {}
+            ui.postDelayed(this, 4000L)
+        }
+    }
     @Volatile private var suggestSeq = 0
     @Volatile private var suppressSuggestUntil = 0L
     @Volatile private var isLoadingMore = false
@@ -202,6 +223,11 @@ class MainActivity : Activity() {
             .build().apply {
                 addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY && pendingResumeMs > 3000L) {
+                    val seekTarget = pendingResumeMs
+                    pendingResumeMs = 0L
+                    exoPlayer?.seekTo(seekTarget)
+                }
                         when (state) {
                             Player.STATE_BUFFERING -> statusTxt.text = "● Buffering..."
                             Player.STATE_READY -> statusTxt.text = "● Playing (${if (preferHd) "720p HD" else "360p Smooth"})"
@@ -282,6 +308,14 @@ class MainActivity : Activity() {
             })
         }
         topBar.addView(searchInput, LinearLayout.LayoutParams(0, -2, 1f))
+        val micBtn = TextView(this).apply {
+            text = "🎤"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { startVoiceSearch() }
+        }
+        topBar.addView(micBtn, LinearLayout.LayoutParams(-2, -2))
 
         val goBtn = TextView(this).apply {
             text = "🔍"
@@ -335,6 +369,19 @@ class MainActivity : Activity() {
             }
             catRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
         }
+        val histChip = TextView(this).apply {
+            text = "History"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#242A36"))
+                setStroke(dp(1), Color.parseColor("#5500E5FF"))
+                cornerRadius = dp(18).toFloat()
+            }
+            setOnClickListener { showHistoryDialog() }
+        }
+        catRow.addView(histChip, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(6), 0, dp(6), 0) })
         catScroll.addView(catRow)
         root.addView(catScroll)
 
@@ -572,6 +619,7 @@ class MainActivity : Activity() {
             })
         }
         setContentView(overlayRoot)
+        ui.postDelayed(histTicker, 4000L)
         ui.post { currentFocus?.clearFocus(); rootRef.requestFocus() }
     }
 
@@ -936,6 +984,16 @@ private fun runSearchAndHideKb(query: String) {
     }
 
     private fun playVideo(videoUrl: String, title: String) {
+        try {
+            val p = exoPlayer
+            if (p != null && curVidUrl.isNotEmpty() && p.currentPosition > 2000L) {
+                saveHistoryItem(curVidUrl, curVidTitle, p.currentPosition)
+            }
+        } catch (_: Exception) {}
+        curVidUrl = videoUrl
+        curVidTitle = title
+        pendingResumeMs = getSavedPos(videoUrl)
+        saveHistoryItem(videoUrl, title, pendingResumeMs)
         currentVideoUrl = videoUrl
         currentVideoTitle = title
         suggestBox.visibility = View.GONE
@@ -1026,4 +1084,121 @@ private fun runSearchAndHideKb(query: String) {
             return s
         }
     }
+
+    private fun startVoiceSearch() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo kya dekhna hai...")
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, 9001)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Voice search is device par available nahi hai", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 9001 && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                searchInput.setText(spoken)
+                runSearchAndHideKb(spoken)
+            }
+        }
+    }
+
+    private fun histPrefs() = getSharedPreferences("pt_hist_v1", Context.MODE_PRIVATE)
+
+    private fun loadHistoryArray(): JSONArray {
+        return try { JSONArray(histPrefs().getString("items", "[]")) } catch (_: Exception) { JSONArray() }
+    }
+
+    private fun saveHistoryItem(url: String, title: String, pos: Long) {
+        if (url.isBlank()) return
+        try {
+            val oldArr = loadHistoryArray()
+            val newArr = JSONArray()
+            val obj = JSONObject().apply {
+                put("url", url)
+                put("title", title)
+                put("pos", pos)
+            }
+            newArr.put(obj)
+            for (i in 0 until oldArr.length()) {
+                val it = oldArr.optJSONObject(i) ?: continue
+                if (it.optString("url") != url) newArr.put(it)
+                if (newArr.length() >= 50) break
+            }
+            histPrefs().edit().putString("items", newArr.toString()).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun getSavedPos(url: String): Long {
+        val arr = loadHistoryArray()
+        for (i in 0 until arr.length()) {
+            val it = arr.optJSONObject(i) ?: continue
+            if (it.optString("url") == url) return it.optLong("pos", 0L)
+        }
+        return 0L
+    }
+
+    private fun fmtTime(ms: Long): String {
+        val sec = (ms / 1000L).coerceAtLeast(0L)
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s2 = sec % 60L
+        return if (h > 0) String.format("%d:%02d:%02d", h, m, s2) else String.format("%02d:%02d", m, s2)
+    }
+
+    private fun showHistoryDialog() {
+        val arr = loadHistoryArray()
+        if (arr.length() == 0) {
+            Toast.makeText(this, "Abhi koi watch history nahi hai", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0D1016"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        var dlg: AlertDialog? = null
+        for (i in 0 until arr.length()) {
+            val it = arr.optJSONObject(i) ?: continue
+            val u = it.optString("url")
+            val t = it.optString("title")
+            val pos = it.optLong("pos", 0L)
+            val row = TextView(this).apply {
+                text = if (pos > 3000L) "▶ $t\n   Resume: ${fmtTime(pos)}" else "▶ $t"
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#181D26"))
+                    cornerRadius = dp(8).toFloat()
+                }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    if (isMiniMode) setMiniMode(false)
+                    playVideo(u, t)
+                }
+            }
+            box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(8)) })
+        }
+        val sc = ScrollView(this).apply { addView(box) }
+        dlg = AlertDialog.Builder(this)
+            .setTitle("Watch History")
+            .setView(sc)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Clear All") { _, _ ->
+                histPrefs().edit().remove("items").apply()
+                Toast.makeText(this, "History clear ho gayi", Toast.LENGTH_SHORT).show()
+            }
+            .create()
+        dlg.show()
+    }
+
 }
