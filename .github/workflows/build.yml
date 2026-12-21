@@ -12,9 +12,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Set Custom Photo Icon
+      - name: Set Custom SVG Icon
         run: |
-          python3 -m pip install -q --break-system-packages pillow pillow-heif || (sudo apt-get update -qq && sudo apt-get install -y -qq libheif-examples python3-pil && heif-convert icon_src.heif icon_tmp.png)
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin python3-pil
+          rsvg-convert -w 480 -h 480 --keep-aspect-ratio icon_src.svg -o icon_tmp.png
           python3 make_icon.py
       - name: Build PhantomTube APK
         run: gradle assembleDebug --no-daemon

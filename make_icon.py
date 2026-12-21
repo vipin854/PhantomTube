@@ -1,27 +1,16 @@
 import glob, os
-from PIL import Image, ImageOps
+from PIL import Image
 
-src = None
-for cand in ["icon_tmp.png", "icon_tmp-1.png"] + sorted(glob.glob("icon_tmp*.png")):
-    if os.path.exists(cand):
-        src = cand
-        break
-
-if src:
-    img = ImageOps.exif_transpose(Image.open(src)).convert("RGBA")
-else:
-    import pillow_heif
-    pillow_heif.register_heif_opener()
-    img = ImageOps.exif_transpose(Image.open("icon_src.heif")).convert("RGBA")
+img = Image.open("icon_tmp.png").convert("RGBA")
+canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+img.thumbnail((480, 480), Image.LANCZOS)
+x = (512 - img.width) // 2
+y = (512 - img.height) // 2
+canvas.paste(img, (x, y), img)
 
 for p in glob.glob("app/src/main/res/drawable*/ic_launcher*") + glob.glob("app/src/main/res/mipmap*/ic_launcher*"):
     os.remove(p)
 
 os.makedirs("app/src/main/res/drawable", exist_ok=True)
-w, h = img.size
-s = min(w, h)
-left = (w - s) // 2
-top = max(0, (h - s) // 5)
-img = img.crop((left, top, left + s, top + s)).resize((512, 512), Image.LANCZOS)
-img.save("app/src/main/res/drawable/ic_launcher.png", "PNG")
-print("ICON READY:", img.size)
+canvas.save("app/src/main/res/drawable/ic_launcher.png", "PNG")
+print("SVG ICON READY:", canvas.size)

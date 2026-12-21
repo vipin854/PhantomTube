@@ -1089,7 +1089,8 @@ private fun runSearchAndHideKb(query: String) {
         try {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo kya dekhna hai...")
             }
             @Suppress("DEPRECATION")
@@ -1103,7 +1104,7 @@ private fun runSearchAndHideKb(query: String) {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 9001 && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()?.let { toHinglish(it) }
             if (!spoken.isNullOrEmpty()) {
                 searchInput.setText(spoken)
                 runSearchAndHideKb(spoken)
@@ -1199,6 +1200,57 @@ private fun runSearchAndHideKb(query: String) {
             }
             .create()
         dlg.show()
+    }
+
+
+    private fun toHinglish(input: String): String {
+        val clean = input.replace("\u093C", "")
+        if (clean.none { it in '\u0900'..'\u097F' }) return clean
+        val cons = mapOf(
+            'क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'ङ' to "ng",
+            'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh", 'ञ' to "ny",
+            'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n",
+            'त' to "t", 'थ' to "th", 'द' to "d", 'ध' to "dh", 'न' to "n",
+            'प' to "p", 'फ' to "ph", 'ब' to "b", 'भ' to "bh", 'म' to "m",
+            'य' to "y", 'र' to "r", 'ल' to "l", 'व' to "v", 'श' to "sh",
+            'ष' to "sh", 'स' to "s", 'ह' to "h", 'ळ' to "l"
+        )
+        val vowels = mapOf(
+            'अ' to "a", 'आ' to "aa", 'इ' to "i", 'ई' to "ee", 'उ' to "u",
+            'ऊ' to "oo", 'ऋ' to "ri", 'ए' to "e", 'ऐ' to "ai", 'ओ' to "o", 'औ' to "au"
+        )
+        val matras = mapOf(
+            'ा' to "a", 'ि' to "i", 'ी' to "ee", 'ु' to "u", 'ू' to "oo",
+            'ृ' to "ri", 'े' to "e", 'ै' to "ai", 'ो' to "o", 'ौ' to "au",
+            'ॉ' to "o", 'ॅ' to "e"
+        )
+        val sb = StringBuilder()
+        var i = 0
+        while (i < clean.length) {
+            val ch = clean[i]
+            val next = if (i + 1 < clean.length) clean[i + 1] else ' '
+            when {
+                ch in cons -> {
+                    sb.append(cons[ch])
+                    if (next == '्') {
+                        i++
+                    } else if (next in matras) {
+                        sb.append(matras[next])
+                        i++
+                    } else if (next in '\u0900'..'\u097F' && next != 'ं' && next != 'ँ') {
+                        sb.append('a')
+                    }
+                }
+                ch in vowels -> sb.append(vowels[ch])
+                ch in matras -> sb.append(matras[ch])
+                ch == 'ं' || ch == 'ँ' -> sb.append('n')
+                ch == 'ः' -> sb.append('h')
+                ch == '्' -> {}
+                else -> sb.append(ch)
+            }
+            i++
+        }
+        return sb.toString()
     }
 
 }
