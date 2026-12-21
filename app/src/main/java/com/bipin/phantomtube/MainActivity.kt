@@ -1,7 +1,9 @@
 package com.bipin.phantomtube
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -11,11 +13,17 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import com.google.android.exoplayer2.DefaultLoadControl
 import com.google.android.exoplayer2.ExoPlayer
 import com.google.android.exoplayer2.MediaItem
 import com.google.android.exoplayer2.PlaybackException
@@ -26,6 +34,7 @@ import com.google.android.exoplayer2.ui.AspectRatioFrameLayout
 import com.google.android.exoplayer2.ui.PlayerView
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
@@ -37,6 +46,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.InetAddress
 import java.net.Socket
+import java.net.URLEncoder
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -53,12 +63,13 @@ class MainActivity : Activity() {
     )
 
     private val ui = Handler(Looper.getMainLooper())
-    private val thumbCache = LinkedHashMap<String, Bitmap>(24, 0.75f, true)
+    private val thumbCache = LinkedHashMap<String, Bitmap>(16, 0.75f, true)
 
     private lateinit var okHttp: OkHttpClient
     private var exoPlayer: ExoPlayer? = null
 
     private lateinit var topBar: LinearLayout
+    private lateinit var suggestBox: LinearLayout
     private lateinit var catScroll: HorizontalScrollView
     private lateinit var searchInput: EditText
     private lateinit var statusTxt: TextView
@@ -74,12 +85,14 @@ class MainActivity : Activity() {
     private lateinit var devBadge: TextView
 
     private var preferHd = false
-    private var isZoomed = false
+    private var zoomMode = 0 // 0=FIT, 1=ZOOM, 2=FILL
+    private var pinchScale = 1.0f
     private var isFullscreen = false
     private var currentVideoUrl = ""
     private var currentVideoTitle = ""
     private var activeExtractor: SearchExtractor? = null
     private var nextPage: Page? = null
+    private var suggestRunnable: Runnable? = null
 
     private fun dp(v: Int): Int = Math.round(v * resources.displayMetrics.density)
     private fun pill(bg: Int, stroke: Int, rad: Int): GradientDrawable = GradientDrawable().apply {
@@ -99,6 +112,16 @@ class MainActivity : Activity() {
         buildUi()
         initExoPlayer()
         loadSearch("Trending India latest videos")
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        try {
+            if (!isFullscreen && playerCard.visibility == View.VISIBLE) {
+                val screenW = resources.displayMetrics.widthPixels
+                playerView.layoutParams = LinearLayout.LayoutParams(-1, (screenW * 9) / 16)
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun initNetworkAndNewPipe() {
@@ -143,10 +166,14 @@ class MainActivity : Activity() {
     }
 
     private fun initExoPlayer() {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(10000, 30000, 1500, 3000)
+            .build()
         val dataSourceFactory = OkHttpDataSource.Factory(okHttp)
             .setUserAgent("Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
         exoPlayer = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build().apply {
                 addListener(object : Player.Listener {
@@ -171,7 +198,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
         }
 
-        // YouTube-style Header
+        // YouTube Header
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -209,10 +236,26 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, actionId, _ ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                     val q = text.toString().trim()
-                    if (q.isNotEmpty()) loadSearch(q)
+                    if (q.isNotEmpty()) runSearchAndHideKb(q)
                     true
                 } else false
             }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val q = s?.toString()?.trim() ?: ""
+                    suggestRunnable?.let { ui.removeCallbacks(it) }
+                    if (q.isEmpty()) {
+                        suggestBox.visibility = View.GONE
+                        suggestBox.removeAllViews()
+                        return
+                    }
+                    val r = Runnable { fetchSuggestions(q) }
+                    suggestRunnable = r
+                    ui.postDelayed(r, 250)
+                }
+            })
         }
         topBar.addView(searchInput, LinearLayout.LayoutParams(0, -2, 1f))
 
@@ -224,13 +267,21 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener {
                 val q = searchInput.text.toString().trim()
-                if (q.isNotEmpty()) loadSearch(q)
+                if (q.isNotEmpty()) runSearchAndHideKb(q)
             }
         }
         topBar.addView(goBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
         root.addView(topBar)
 
-        // Category Chips (YouTube Style)
+        // Live Search Suggestions Box
+        suggestBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF121212.toInt())
+            visibility = View.GONE
+        }
+        root.addView(suggestBox, LinearLayout.LayoutParams(-1, -2))
+
+        // Category Chips
         catScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(dp(12), dp(2), dp(12), dp(8))
@@ -254,6 +305,7 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(6), dp(14), dp(6))
                 setOnClickListener {
                     searchInput.setText("")
+                    suggestBox.visibility = View.GONE
                     loadSearch(pair.second)
                 }
             }
@@ -262,7 +314,7 @@ class MainActivity : Activity() {
         catScroll.addView(catRow)
         root.addView(catScroll)
 
-        // ExoPlayer Container (Edge-to-Edge 16:9)
+        // ExoPlayer Container (TextureView + Pinch-to-Zoom)
         playerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
@@ -270,12 +322,28 @@ class MainActivity : Activity() {
         }
         val screenW = resources.displayMetrics.widthPixels
         val playerH = (screenW * 9) / 16
-        playerView = PlayerView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            useController = true
-            controllerAutoShow = true
-            controllerShowTimeoutMs = 3500
+        playerView = LayoutInflater.from(this).inflate(R.layout.player_view, null) as PlayerView
+
+        // Pinch-to-Zoom Gesture (1.0x to 2.5x)
+        val scaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                pinchScale = (pinchScale * detector.scaleFactor).coerceIn(1.0f, 2.5f)
+                playerView.videoSurfaceView?.apply {
+                    scaleX = pinchScale
+                    scaleY = pinchScale
+                }
+                zoomBtn.text = "🔍 ${String.format("%.1fx", pinchScale)}"
+                return true
+            }
+        })
+        playerView.setOnTouchListener { _, event ->
+            if (event.pointerCount > 1) {
+                scaleDetector.onTouchEvent(event)
+                true
+            } else {
+                scaleDetector.onTouchEvent(event)
+                false
+            }
         }
         playerCard.addView(playerView, LinearLayout.LayoutParams(-1, playerH))
 
@@ -310,16 +378,30 @@ class MainActivity : Activity() {
         ctrlRow.addView(qualBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
 
         zoomBtn = TextView(this).apply {
-            text = "🔍 ZOOM"
+            text = "🔍 FIT"
             setTextColor(Color.WHITE)
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             background = pill(0xFF242424.toInt(), 0, 14)
             setPadding(dp(10), dp(5), dp(10), dp(5))
             setOnClickListener {
-                isZoomed = !isZoomed
-                playerView.resizeMode = if (isZoomed) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-                text = if (isZoomed) "🔍 FIT" else "🔍 ZOOM"
+                pinchScale = 1.0f
+                playerView.videoSurfaceView?.apply { scaleX = 1.0f; scaleY = 1.0f }
+                zoomMode = (zoomMode + 1) % 3
+                when (zoomMode) {
+                    0 -> {
+                        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        text = "🔍 FIT"
+                    }
+                    1 -> {
+                        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        text = "🔍 ZOOM"
+                    }
+                    else -> {
+                        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        text = "🔍 FULL"
+                    }
+                }
             }
         }
         ctrlRow.addView(zoomBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
@@ -352,7 +434,6 @@ class MainActivity : Activity() {
         playerCard.addView(ctrlRow)
         root.addView(playerCard)
 
-        // Status Line
         statusTxt = TextView(this).apply {
             text = "● Loading YouTube..."
             setTextColor(0xFFAAAAAA.toInt())
@@ -361,7 +442,6 @@ class MainActivity : Activity() {
         }
         root.addView(statusTxt)
 
-        // Feed List
         listScroll = ScrollView(this)
         val innerWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -383,7 +463,6 @@ class MainActivity : Activity() {
         listScroll.addView(innerWrap)
         root.addView(listScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Developer Badge
         devBadge = TextView(this).apply {
             text = "◈  Crafted by Bipin Kumar"
             setTextColor(0xFF888888.toInt())
@@ -397,35 +476,89 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun runSearchAndHideKb(query: String) {
+        suggestBox.visibility = View.GONE
+        suggestBox.removeAllViews()
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(searchInput.windowToken, 0)
+        } catch (_: Throwable) {}
+        loadSearch(query)
+    }
+
+    private fun fetchSuggestions(query: String) {
+        Thread {
+            try {
+                val url = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${URLEncoder.encode(query, "UTF-8")}"
+                okHttp.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
+                    val body = resp.body?.string() ?: return@use
+                    val arr = JSONArray(body).optJSONArray(1) ?: return@use
+                    val list = mutableListOf<String>()
+                    for (i in 0 until minOf(arr.length(), 6)) {
+                        list.add(arr.getString(i))
+                    }
+                    ui.post {
+                        if (searchInput.text.toString().trim() != query) return@post
+                        suggestBox.removeAllViews()
+                        if (list.isEmpty()) {
+                            suggestBox.visibility = View.GONE
+                            return@post
+                        }
+                        for (item in list) {
+                            val row = TextView(this).apply {
+                                text = "🔍  $item"
+                                setTextColor(Color.WHITE)
+                                textSize = 14f
+                                setPadding(dp(16), dp(10), dp(16), dp(10))
+                                setOnClickListener {
+                                    searchInput.setText(item)
+                                    searchInput.setSelection(item.length)
+                                    runSearchAndHideKb(item)
+                                }
+                            }
+                            suggestBox.addView(row)
+                        }
+                        suggestBox.visibility = View.VISIBLE
+                    }
+                }
+            } catch (_: Throwable) {}
+        }.start()
+    }
+
     private fun toggleFullscreen() {
-        isFullscreen = !isFullscreen
-        if (isFullscreen) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            topBar.visibility = View.GONE
-            catScroll.visibility = View.GONE
-            listScroll.visibility = View.GONE
-            statusTxt.visibility = View.GONE
-            devBadge.visibility = View.GONE
-            playerCard.layoutParams = LinearLayout.LayoutParams(-1, -1)
-            playerView.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            fullBtn.text = "EXIT FULL"
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            )
-        } else {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            topBar.visibility = View.VISIBLE
-            catScroll.visibility = View.VISIBLE
-            listScroll.visibility = View.VISIBLE
-            statusTxt.visibility = View.VISIBLE
-            devBadge.visibility = View.VISIBLE
-            val screenW = resources.displayMetrics.widthPixels
-            playerCard.layoutParams = LinearLayout.LayoutParams(-1, -2)
-            playerView.layoutParams = LinearLayout.LayoutParams(-1, (screenW * 9) / 16)
-            fullBtn.text = "⛶ FULL"
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        try {
+            isFullscreen = !isFullscreen
+            if (isFullscreen) {
+                suggestBox.visibility = View.GONE
+                topBar.visibility = View.GONE
+                catScroll.visibility = View.GONE
+                listScroll.visibility = View.GONE
+                statusTxt.visibility = View.GONE
+                devBadge.visibility = View.GONE
+                playerCard.layoutParams = LinearLayout.LayoutParams(-1, -1)
+                playerView.layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+                fullBtn.text = "EXIT FULL"
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+            } else {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                topBar.visibility = View.VISIBLE
+                catScroll.visibility = View.VISIBLE
+                listScroll.visibility = View.VISIBLE
+                statusTxt.visibility = View.VISIBLE
+                devBadge.visibility = View.VISIBLE
+                val screenW = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+                playerCard.layoutParams = LinearLayout.LayoutParams(-1, -2)
+                playerView.layoutParams = LinearLayout.LayoutParams(-1, (screenW * 9) / 16)
+                fullBtn.text = "⛶ FULL"
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        } catch (e: Throwable) {
+            statusTxt.text = "✗ Fullscreen err: ${e.message}"
         }
     }
 
@@ -472,7 +605,7 @@ class MainActivity : Activity() {
                     loadMoreBtn.text = "⬇ LOAD MORE VIDEOS"
                     loadMoreBtn.visibility = if (Page.isValid(nextPage)) View.VISIBLE else View.GONE
                 }
-            } catch (e: Throwable) {
+            } catch (_: Throwable) {
                 ui.post { loadMoreBtn.text = "⬇ LOAD MORE VIDEOS" }
             }
         }.start()
@@ -483,7 +616,6 @@ class MainActivity : Activity() {
         return VideoItem(it.url, it.name ?: "Video", it.uploaderName ?: "YouTube", thumb, formatSec(it.duration), it.viewCount)
     }
 
-    // Authentic YouTube Feed Card (Exact 16:9 Poster — Zero Cropping!)
     private fun addVideoCard(v: VideoItem) {
         val cardView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -491,8 +623,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(16))
             setOnClickListener { playVideo(v.url, v.title) }
         }
-
-        val screenW = resources.displayMetrics.widthPixels
+        val screenW = minOf(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
         val thumbH = (screenW * 9) / 16
         val thumbWrap = FrameLayout(this)
         val iv = ImageView(this).apply {
@@ -501,7 +632,6 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF121212.toInt())
         }
         thumbWrap.addView(iv, FrameLayout.LayoutParams(-1, thumbH))
-
         if (v.duration.isNotEmpty()) {
             val durBadge = TextView(this).apply {
                 text = v.duration
@@ -519,7 +649,6 @@ class MainActivity : Activity() {
         cardView.addView(thumbWrap, LinearLayout.LayoutParams(-1, thumbH))
         loadThumb(v.thumb, iv)
 
-        // Channel Avatar + Title + Metadata Row
         val metaRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
@@ -555,7 +684,6 @@ class MainActivity : Activity() {
         textCol.addView(t)
         textCol.addView(sub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
         metaRow.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f))
-
         cardView.addView(metaRow)
         listBox.addView(cardView)
     }
@@ -566,10 +694,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 okHttp.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { resp ->
-                    val bmp = BitmapFactory.decodeStream(resp.body?.byteStream())
+                    val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                    val bmp = BitmapFactory.decodeStream(resp.body?.byteStream(), null, opts)
                     if (bmp != null) {
                         synchronized(thumbCache) {
-                            if (thumbCache.size > 24) thumbCache.remove(thumbCache.keys.first())
+                            if (thumbCache.size > 16) thumbCache.remove(thumbCache.keys.first())
                             thumbCache[url] = bmp
                         }
                         ui.post { iv.setImageBitmap(bmp) }
@@ -582,6 +711,7 @@ class MainActivity : Activity() {
     private fun playVideo(videoUrl: String, title: String) {
         currentVideoUrl = videoUrl
         currentVideoTitle = title
+        suggestBox.visibility = View.GONE
         playerCard.visibility = View.VISIBLE
         playingTitle.text = title
         statusTxt.text = "● Loading stream..."
@@ -599,16 +729,13 @@ class MainActivity : Activity() {
                 } else {
                     pool.firstOrNull { it.resolution.contains("360") } ?: pool.firstOrNull()
                 }
-
                 val streamUrl = chosen?.content ?: info.hlsUrl
                 if (streamUrl.isNullOrEmpty()) {
                     ui.post { statusTxt.text = "✗ No playable stream found." }
                     return@Thread
                 }
-
                 ui.post {
-                    val mediaItem = MediaItem.fromUri(streamUrl)
-                    exoPlayer?.setMediaItem(mediaItem)
+                    exoPlayer?.setMediaItem(MediaItem.fromUri(streamUrl))
                     exoPlayer?.prepare()
                     exoPlayer?.playWhenReady = true
                 }
@@ -644,7 +771,9 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (isFullscreen) {
+        if (suggestBox.visibility == View.VISIBLE) {
+            suggestBox.visibility = View.GONE
+        } else if (isFullscreen) {
             toggleFullscreen()
         } else if (playerCard.visibility == View.VISIBLE) {
             exoPlayer?.stop()
