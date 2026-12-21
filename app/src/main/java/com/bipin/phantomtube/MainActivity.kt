@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     )
 
     private val ui = Handler(Looper.getMainLooper())
-    private val thumbCache = LinkedHashMap<String, Bitmap>(24, 0.75f, true)
+    private val thumbCache = LinkedHashMap<String, Bitmap>(20, 0.75f, true)
 
     private lateinit var topBar: LinearLayout
     private lateinit var catScroll: HorizontalScrollView
@@ -62,7 +62,7 @@ class MainActivity : Activity() {
     private lateinit var listBox: LinearLayout
     private lateinit var devBadge: TextView
 
-    private var preferHd = false // Default 360p/480p for ultra-smooth playback on Android 5.1.1
+    private var preferHd = false
     private var isFullscreen = false
     private var currentVideoId = ""
     private var currentVideoTitle = ""
@@ -194,7 +194,6 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(10), dp(12), dp(8))
         }
 
-        // Top Search Bar
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -202,7 +201,7 @@ class MainActivity : Activity() {
         val logo = TextView(this).apply {
             text = "▶ PHANTOM"
             setTextColor(0xFFFF2A55.toInt())
-            textSize = 16f
+            textSize = 17f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, dp(10), 0)
         }
@@ -212,7 +211,7 @@ class MainActivity : Activity() {
             hint = "Search YouTube..."
             setHintTextColor(0xFF6E7382.toInt())
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 14f
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             background = card(0xFF0E0E14.toInt(), 0xFF262A36.toInt(), 18)
@@ -230,10 +229,10 @@ class MainActivity : Activity() {
         val goBtn = TextView(this).apply {
             text = "GO"
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 13f
             setTypeface(null, Typeface.BOLD)
             background = card(0xFFFF2A55.toInt(), 0, 18)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
             setOnClickListener {
                 val q = searchInput.text.toString().trim()
                 if (q.isNotEmpty()) loadSearch(q)
@@ -242,7 +241,6 @@ class MainActivity : Activity() {
         topBar.addView(goBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
         root.addView(topBar)
 
-        // Category Chips
         catScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val cats = listOf(
@@ -270,31 +268,28 @@ class MainActivity : Activity() {
         catScroll.addView(catRow)
         root.addView(catScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
-        // Player Container
         playerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = card(0xFF0A0A10.toInt(), 0xFF262A36.toInt(), 14)
             setPadding(dp(6), dp(6), dp(6), dp(6))
             visibility = View.GONE
         }
-        playerFrame = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-        }
+        playerFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         videoView = VideoView(this).apply {
             val mc = MediaController(this@MainActivity)
             mc.setAnchorView(this)
             setMediaController(mc)
             setOnPreparedListener { mp ->
-                statusTxt.text = "● Playing (${if (preferHd) "HD" else "Smooth 360p"})"
+                statusTxt.text = "● Playing (${if (preferHd) "HD" else "Smooth"})"
                 mp.start()
             }
             setOnErrorListener { _, what, extra ->
-                statusTxt.text = "✗ Player error ($what/$extra) - trying retry..."
+                statusTxt.text = "✗ Player error ($what/$extra)"
                 true
             }
         }
         playerFrame.addView(videoView, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        playerCard.addView(playerFrame, LinearLayout.LayoutParams(-1, dp(220)))
+        playerCard.addView(playerFrame, LinearLayout.LayoutParams(-1, dp(230)))
 
         val ctrlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -352,22 +347,19 @@ class MainActivity : Activity() {
         playerCard.addView(ctrlRow)
         root.addView(playerCard, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
-        // Status Line
         statusTxt = TextView(this).apply {
             text = "● Loading videos..."
             setTextColor(0xFF00FFA5.toInt())
             textSize = 11f
             setTypeface(Typeface.MONOSPACE)
         }
-        root.addView(statusTxt, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(4) })
+        root.addView(statusTxt, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); bottomMargin = dp(6) })
 
-        // Results List
         listScroll = ScrollView(this)
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listScroll.addView(listBox)
         root.addView(listScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Developer Badge
         devBadge = TextView(this).apply {
             text = "◈  Crafted by Bipin Kumar"
             setTextColor(0xFF9AA0B4.toInt())
@@ -410,7 +402,7 @@ class MainActivity : Activity() {
             statusTxt.visibility = View.VISIBLE
             devBadge.visibility = View.VISIBLE
             playerCard.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-            playerFrame.layoutParams = LinearLayout.LayoutParams(-1, dp(220))
+            playerFrame.layoutParams = LinearLayout.LayoutParams(-1, dp(230))
             fullBtn.text = "⛶ FULL"
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
@@ -426,23 +418,19 @@ class MainActivity : Activity() {
                     statusTxt.text = "✗ No videos found. Check internet & retry."
                     return@post
                 }
-                statusTxt.text = "● ${results.size} videos ready — tap any to play"
-                for (v in results) {
-                    addVideoCard(v)
-                }
+                statusTxt.text = "● ${results.size} videos ready — tap any poster to play"
+                for (v in results) addVideoCard(v)
             }
         }.start()
     }
 
     private fun fetchVideosMulti(query: String): List<VideoItem> {
         val enc = URLEncoder.encode(query, "UTF-8")
-        // 1) Try Direct YouTube InnerTube Search (Fastest & most reliable)
         try {
             val yt = searchYouTubeInnerTube(query)
             if (yt.isNotEmpty()) return yt
         } catch (_: Throwable) {}
 
-        // 2) Fallback: Piped API
         for (base in pipedApis) {
             try {
                 val txt = httpGet("$base/search?q=$enc&filter=videos")
@@ -453,26 +441,8 @@ class MainActivity : Activity() {
                     val u = o.optString("url", "")
                     if (!u.contains("v=")) continue
                     val id = u.substringAfter("v=").substringBefore("&")
-                    val dur = formatSec(o.optInt("duration", 0))
-                    list.add(VideoItem(id, o.optString("title", "Video"), o.optString("uploaderName", ""), "https://i.ytimg.com/vi/$id/mqdefault.jpg", dur))
-                    if (list.size >= 20) break
-                }
-                if (list.isNotEmpty()) return list
-            } catch (_: Throwable) {}
-        }
-
-        // 3) Fallback: Invidious API
-        for (base in invidiousApis) {
-            try {
-                val txt = httpGet("$base/api/v1/search?q=$enc&type=video")
-                val arr = JSONArray(txt)
-                val list = mutableListOf<VideoItem>()
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val id = o.optString("videoId", "")
-                    if (id.isEmpty()) continue
-                    list.add(VideoItem(id, o.optString("title", "Video"), o.optString("author", ""), "https://i.ytimg.com/vi/$id/mqdefault.jpg", formatSec(o.optInt("lengthSeconds", 0))))
-                    if (list.size >= 20) break
+                    list.add(VideoItem(id, o.optString("title", "Video"), o.optString("uploaderName", ""), "https://i.ytimg.com/vi/$id/hqdefault.jpg", formatSec(o.optInt("duration", 0))))
+                    if (list.size >= 18) break
                 }
                 if (list.isNotEmpty()) return list
             } catch (_: Throwable) {}
@@ -498,7 +468,7 @@ class MainActivity : Activity() {
     }
 
     private fun extractVideoRenderers(node: Any?, out: MutableList<VideoItem>, seen: HashSet<String>) {
-        if (node == null || out.size >= 20) return
+        if (node == null || out.size >= 18) return
         if (node is JSONObject) {
             if (node.has("videoRenderer")) {
                 val vr = node.getJSONObject("videoRenderer")
@@ -507,57 +477,68 @@ class MainActivity : Activity() {
                     val title = vr.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "Video") ?: "Video"
                     val author = vr.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text", "YouTube") ?: "YouTube"
                     val dur = vr.optJSONObject("lengthText")?.optString("simpleText", "") ?: ""
-                    out.add(VideoItem(id, title, author, "https://i.ytimg.com/vi/$id/mqdefault.jpg", dur))
+                    out.add(VideoItem(id, title, author, "https://i.ytimg.com/vi/$id/hqdefault.jpg", dur))
                 }
                 return
             }
             val keys = node.keys()
-            while (keys.hasNext()) {
-                extractVideoRenderers(node.opt(keys.next()), out, seen)
-            }
+            while (keys.hasNext()) extractVideoRenderers(node.opt(keys.next()), out, seen)
         } else if (node is JSONArray) {
-            for (i in 0 until node.length()) {
-                extractVideoRenderers(node.opt(i), out, seen)
-            }
+            for (i in 0 until node.length()) extractVideoRenderers(node.opt(i), out, seen)
         }
     }
 
+    // BIG YouTube-Style Full-Width Poster Card
     private fun addVideoCard(v: VideoItem) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = card(0xFF0E0E14.toInt(), 0xFF1E222E.toInt(), 12)
-            setPadding(dp(8), dp(8), dp(10), dp(8))
+        val cardView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = card(0xFF0E0E14.toInt(), 0xFF1F2430.toInt(), 14)
+            setPadding(dp(8), dp(8), dp(8), dp(10))
             setOnClickListener { playVideo(v.id, v.title) }
         }
+
+        val thumbWrap = FrameLayout(this)
         val iv = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0xFF1A1A24.toInt())
+            setBackgroundColor(0xFF181822.toInt())
         }
-        row.addView(iv, LinearLayout.LayoutParams(dp(128), dp(72)))
+        thumbWrap.addView(iv, FrameLayout.LayoutParams(-1, dp(210)))
+
+        if (v.duration.isNotEmpty()) {
+            val durBadge = TextView(this).apply {
+                text = v.duration
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                background = card(0xCC000000.toInt(), 0, 6)
+                setPadding(dp(7), dp(3), dp(7), dp(3))
+            }
+            val dlp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+            thumbWrap.addView(durBadge, dlp)
+        }
+        cardView.addView(thumbWrap, LinearLayout.LayoutParams(-1, dp(210)))
         loadThumb(v.thumb, iv)
 
-        val info = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), 0, 0, 0)
-        }
         val t = TextView(this).apply {
             text = v.title
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 15f
             setTypeface(null, Typeface.BOLD)
             maxLines = 2
         }
         val sub = TextView(this).apply {
-            text = "${v.author}${if (v.duration.isNotEmpty()) "  •  ${v.duration}" else ""}"
+            text = v.author
             setTextColor(0xFF9AA0B4.toInt())
-            textSize = 11f
+            textSize = 12f
             maxLines = 1
         }
-        info.addView(t)
-        info.addView(sub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-        listBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        cardView.addView(t, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        cardView.addView(sub, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+
+        listBox.addView(cardView, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
     private fun loadThumb(url: String, iv: ImageView) {
@@ -565,12 +546,11 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val c = openConn(url)
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                val bmp = BitmapFactory.decodeStream(c.inputStream, null, opts)
+                val bmp = BitmapFactory.decodeStream(c.inputStream)
                 c.disconnect()
                 if (bmp != null) {
                     synchronized(thumbCache) {
-                        if (thumbCache.size > 24) thumbCache.remove(thumbCache.keys.first())
+                        if (thumbCache.size > 20) thumbCache.remove(thumbCache.keys.first())
                         thumbCache[url] = bmp
                     }
                     ui.post { iv.setImageBitmap(bmp) }
@@ -584,20 +564,25 @@ class MainActivity : Activity() {
         currentVideoTitle = title
         playerCard.visibility = View.VISIBLE
         playingTitle.text = title
-        statusTxt.text = "● Extracting stream for Android 5.1.1..."
+        statusTxt.text = "● Fetching stream (iOS / HLS / Embedded)..."
         try { videoView.stopPlayback() } catch (_: Throwable) {}
 
         Thread {
             val streamUrl = resolveStreamUrl(videoId)
             ui.post {
                 if (streamUrl.isNullOrEmpty()) {
-                    statusTxt.text = "✗ Stream blocked or unavailable. Try another video."
+                    statusTxt.text = "✗ Stream unavailable. Try another video."
                     return@post
                 }
-                currentStreamUrl = streamUrl
-                val localUrl = if (proxyPort > 0) "http://127.0.0.1:$proxyPort/play?t=${System.currentTimeMillis()}" else streamUrl
-                statusTxt.text = "● Buffering video..."
-                videoView.setVideoURI(Uri.parse(localUrl))
+                val isHls = streamUrl.contains(".m3u8") || streamUrl.contains("manifest/hls")
+                val playUri = if (isHls) {
+                    streamUrl
+                } else {
+                    currentStreamUrl = streamUrl
+                    if (proxyPort > 0) "http://127.0.0.1:$proxyPort/play?t=${System.currentTimeMillis()}" else streamUrl
+                }
+                statusTxt.text = "● Buffering ${if (isHls) "HLS" else "MP4"} stream..."
+                videoView.setVideoURI(Uri.parse(playUri))
                 videoView.requestFocus()
                 videoView.start()
             }
@@ -605,79 +590,115 @@ class MainActivity : Activity() {
     }
 
     private fun resolveStreamUrl(videoId: String): String? {
-        // 1) Direct YouTube InnerTube ANDROID_VR / ANDROID client (returns direct progressive MP4 with audio!)
-        val clients = listOf(
-            Triple("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"),
-            Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 11) gzip")
-        )
-        for ((cName, cVer, ua) in clients) {
-            try {
-                val body = JSONObject().apply {
-                    put("videoId", videoId)
-                    put("context", JSONObject().put("client", JSONObject()
-                        .put("clientName", cName)
-                        .put("clientVersion", cVer)
-                        .put("androidSdkVersion", 30)
+        // 1) YouTube iOS Client (returns direct HLS manifest + MP4 without PO token!)
+        try {
+            val body = JSONObject().apply {
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+                put("context", JSONObject().put("client", JSONObject()
+                    .put("clientName", "IOS")
+                    .put("clientVersion", "19.45.4")
+                    .put("deviceMake", "Apple")
+                    .put("deviceModel", "iPhone16,2")
+                    .put("osName", "iPhone")
+                    .put("osVersion", "18.0.1.22A3370")
+                    .put("hl", "en")
+                    .put("gl", "IN")
+                ))
+            }.toString()
+            val resp = httpPost("https://www.youtube.com/youtubei/v1/player", body, "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_0_1 like Mac OS X)")
+            extractFromPlayerJson(resp)?.let { return it }
+        } catch (_: Throwable) {}
+
+        // 2) YouTube TV Embedded Client
+        try {
+            val body = JSONObject().apply {
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+                put("context", JSONObject().apply {
+                    put("client", JSONObject()
+                        .put("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
+                        .put("clientVersion", "2.0")
                         .put("hl", "en")
                         .put("gl", "IN")
-                    ))
-                }.toString()
-                val resp = httpPost("https://www.youtube.com/youtubei/v1/player", body, ua)
-                val sd = JSONObject(resp).optJSONObject("streamingData") ?: continue
-                val formats = sd.optJSONArray("formats") ?: continue
-                var best360: String? = null
-                var best720: String? = null
-                for (i in 0 until formats.length()) {
-                    val f = formats.getJSONObject(i)
-                    val u = f.optString("url", "")
-                    val mime = f.optString("mimeType", "")
-                    if (u.isEmpty() || !mime.contains("video/mp4")) continue
-                    val h = f.optInt("height", 360)
-                    if (h >= 720) best720 = u
-                    else if (best360 == null || h >= 360) best360 = u
-                }
-                val chosen = if (preferHd) (best720 ?: best360) else (best360 ?: best720)
-                if (!chosen.isNullOrEmpty()) return chosen
-            } catch (_: Throwable) {}
-        }
+                    )
+                    put("thirdParty", JSONObject().put("embedUrl", "https://www.youtube.com"))
+                })
+            }.toString()
+            val resp = httpPost("https://www.youtube.com/youtubei/v1/player", body)
+            extractFromPlayerJson(resp)?.let { return it }
+        } catch (_: Throwable) {}
 
-        // 2) Fallback: Piped API progressive MP4
+        // 3) YouTube Android VR Client
+        try {
+            val body = JSONObject().apply {
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+                put("context", JSONObject().put("client", JSONObject()
+                    .put("clientName", "ANDROID_VR")
+                    .put("clientVersion", "1.60.19")
+                    .put("androidSdkVersion", 32)
+                    .put("hl", "en")
+                    .put("gl", "IN")
+                ))
+            }.toString()
+            val resp = httpPost("https://www.youtube.com/youtubei/v1/player", body, "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip")
+            extractFromPlayerJson(resp)?.let { return it }
+        } catch (_: Throwable) {}
+
+        // 4) Piped API Fallback
         for (base in pipedApis) {
             try {
                 val j = JSONObject(httpGet("$base/streams/$videoId"))
+                val hls = j.optString("hls", "")
+                if (hls.isNotEmpty()) return hls
                 val vs = j.optJSONArray("videoStreams") ?: continue
-                var best: String? = null
                 for (i in 0 until vs.length()) {
                     val s = vs.getJSONObject(i)
-                    if (s.optBoolean("videoOnly", true)) continue
-                    val u = s.optString("url", "")
-                    if (u.isNotEmpty()) {
-                        best = u
-                        if (!preferHd && s.optString("quality", "").contains("360")) return u
-                        if (preferHd && s.optString("quality", "").contains("720")) return u
+                    if (!s.optBoolean("videoOnly", true) && s.optString("url", "").isNotEmpty()) {
+                        return s.getString("url")
                     }
                 }
-                if (best != null) return best
             } catch (_: Throwable) {}
         }
 
-        // 3) Fallback: Invidious API progressive MP4
+        // 5) Invidious API Fallback
         for (base in invidiousApis) {
             try {
                 val j = JSONObject(httpGet("$base/api/v1/videos/$videoId"))
                 val fs = j.optJSONArray("formatStreams") ?: continue
-                var best: String? = null
                 for (i in 0 until fs.length()) {
-                    val s = fs.getJSONObject(i)
-                    val u = s.optString("url", "")
-                    if (u.isNotEmpty()) {
-                        best = u
-                        if (!preferHd && s.optString("qualityLabel", "").contains("360")) return u
-                    }
+                    val u = fs.getJSONObject(i).optString("url", "")
+                    if (u.isNotEmpty()) return u
                 }
-                if (best != null) return best
             } catch (_: Throwable) {}
         }
+        return null
+    }
+
+    private fun extractFromPlayerJson(resp: String): String? {
+        val sd = JSONObject(resp).optJSONObject("streamingData") ?: return null
+        val formats = sd.optJSONArray("formats")
+        if (formats != null) {
+            var best360: String? = null
+            var best720: String? = null
+            for (i in 0 until formats.length()) {
+                val f = formats.getJSONObject(i)
+                val u = f.optString("url", "")
+                val mime = f.optString("mimeType", "")
+                if (u.isEmpty() || !mime.contains("video/mp4")) continue
+                val h = f.optInt("height", 360)
+                if (h >= 720) best720 = u
+                else if (best360 == null || h >= 360) best360 = u
+            }
+            val chosen = if (preferHd) (best720 ?: best360) else (best360 ?: best720)
+            if (!chosen.isNullOrEmpty()) return chosen
+        }
+        val hls = sd.optString("hlsManifestUrl", "")
+        if (hls.isNotEmpty()) return hls
         return null
     }
 
